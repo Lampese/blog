@@ -2,9 +2,14 @@
   'use strict';
   const {t} = window.blogI18n;
   const prefix = document.currentScript?.dataset.prefix || '';
+  const langPrefix = document.currentScript?.dataset.langPrefix ?? prefix;
   const development = document.currentScript?.dataset.development === 'true';
   const reader = document.documentElement.classList.contains('reference-document');
   const $ = id => document.getElementById(id);
+  document.addEventListener('click', event => {
+    const link = event.target.closest?.('a[data-lang-switch]');
+    if (link) { try { localStorage.setItem('blog-language', link.dataset.langSwitch); } catch {} }
+  });
   const sections = document.querySelectorAll('[data-section-link]');
   if (sections.length) {
     const updateSection = () => {
@@ -76,7 +81,7 @@
   document.addEventListener('keydown', e => { if ((e.key === '/' || ((e.ctrlKey || e.metaKey) && e.key === 'k')) && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) { e.preventDefault(); dialog.showModal(); input.focus(); } });
   input?.addEventListener('input', async () => {
     try {
-      searchIndex ||= await fetch(prefix + '/search.json').then(r => { if (!r.ok) throw Error(t('search_unavailable')); return r.json(); });
+      searchIndex ||= await fetch(langPrefix + '/search.json').then(r => { if (!r.ok) throw Error(t('search_unavailable')); return r.json(); });
       const query = input.value.trim().toLocaleLowerCase(window.blogI18n.language); const results = $('search-results'); results.replaceChildren();
       if (!query) { $('search-status').textContent = ''; return; }
       const terms = query.split(/\s+/); const matches = searchIndex.filter(p => terms.every(t => [p.title,p.summary,...p.tags,p.text].join(' ').toLocaleLowerCase(window.blogI18n.language).includes(t))).slice(0,20);
@@ -118,7 +123,7 @@
       try {
         let code;
         if (development) {
-          const response = await fetch(prefix + '/_blog/references', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({article:data.article,revision:data.revision,...selection})});
+          const response = await fetch(prefix + '/_blog/references', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({article:data.article,language:data.language,revision:data.revision,...selection})});
           const result = await response.json(); if (!response.ok) throw Error(result.error || t('reference_failed')); code = result.code;
         } else {
           seed ||= await fetch(data.snapshot).then(async r => { if (!r.ok) throw Error(t('snapshot_unavailable')); const bytes = new Uint8Array(await r.arrayBuffer()); let binary = ''; for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192)); return btoa(binary); });

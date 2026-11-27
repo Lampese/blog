@@ -20,6 +20,8 @@ use tower_http::services::{ServeDir, ServeFile};
 #[derive(Deserialize)]
 struct CaptureRequest {
     article: String,
+    #[serde(default)]
+    language: Option<String>,
     revision: String,
     #[serde(flatten)]
     range: TextRange<Utf16>,
@@ -65,7 +67,12 @@ async fn capture(
 ) -> Result<Json<CaptureResponse>, ApiError> {
     validate_origin(&headers, preview.port)?;
     let include = preview
-        .capture(request.article, request.revision, request.range)
+        .capture(
+            request.language,
+            request.article,
+            request.revision,
+            request.range,
+        )
         .await
         .map_err(|error| api_error(StatusCode::CONFLICT, &format!("{error:#}")))?;
     Ok(Json(CaptureResponse {

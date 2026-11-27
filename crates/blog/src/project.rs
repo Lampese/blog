@@ -10,28 +10,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn new_post(root: &Path, slug: &str, title: Option<String>) -> Result<PathBuf> {
+pub fn new_post(root: &Path, slug: &str, title: Option<String>) -> Result<Vec<PathBuf>> {
     if !valid_id(slug) {
         bail!("The slug must contain only lowercase letters, digits, and hyphens");
     }
     let config = SiteConfig::load(root)?;
-    let path = root.join(config.content).join(format!("{slug}.typ"));
-    if path.exists() {
-        bail!("File already exists: {}", path.display());
+    let languages = config.resolved_languages()?;
+    let paths: Vec<_> = languages
+        .iter()
+        .map(|lang| root.join(&lang.content).join(format!("{slug}.typ")))
+        .collect();
+    for path in &paths {
+        if path.exists() {
+            bail!("File already exists: {}", path.display());
+        }
     }
-    fs::create_dir_all(path.parent().context("The path has no parent directory")?)?;
     let title = title.unwrap_or_else(|| slug.replace('-', " "));
     let date = chrono::Local::now().format("%Y-%m-%d");
-    fs::write(
-        &path,
-        format!(
-            "#import \"/typst/blog.typ\": *\n#post(id: {}, title: {}, date: \"{date}\", summary: \"\", tags: (), section: \"tech\", draft: true)\n\nStart writing here.\n",
-            typst_string(slug),
-            typst_string(&title)
-        ),
-    )?;
-    eprintln!("Created {} (draft)", path.display());
-    Ok(path)
+    let body = format!(
+        "#import \"/typst/blog.typ\": *\n#post(id: {}, title: {}, date: \"{date}\", summary: \"\", tags: (), section: \"tech\", draft: true)\n\nStart writing here.\n",
+        typst_string(slug),
+        typst_string(&title)
+    );
+    for path in &paths {
+        fs::create_dir_all(path.parent().context("The path has no parent directory")?)?;
+        fs::write(path, &body)?;
+        eprintln!("Created {} (draft)", path.display());
+    }
+    Ok(paths)
 }
 
 pub fn init(directory: &Path) -> Result<()> {

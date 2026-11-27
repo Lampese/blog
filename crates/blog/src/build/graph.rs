@@ -15,6 +15,7 @@ pub(super) struct ArticleGraph {
     pub built: BTreeMap<String, BuiltPost>,
     visiting: Vec<String>,
     canonical: Locale,
+    lang_slug: String,
     recovery: Option<(std::path::PathBuf, Vec<Vec<u8>>)>,
 }
 
@@ -68,12 +69,25 @@ impl ArticleGraph {
     pub fn load(
         root: &Path,
         content: &str,
+        lang_slug: &str,
         compiler: &TypstCompiler<'_>,
         drafts: bool,
         canonical: &Locale,
+        allow_missing_dir: bool,
     ) -> Result<Self> {
         let mut sources = BTreeMap::new();
-        for entry in walkdir::WalkDir::new(root.join(content)).sort_by_file_name() {
+        let directory = root.join(content);
+        if allow_missing_dir && !directory.exists() {
+            return Ok(Self {
+                sources,
+                built: BTreeMap::new(),
+                visiting: Vec::new(),
+                canonical: canonical.clone(),
+                lang_slug: lang_slug.to_owned(),
+                recovery: None,
+            });
+        }
+        for entry in walkdir::WalkDir::new(&directory).sort_by_file_name() {
             let entry = entry?;
             if entry.file_type().is_symlink() {
                 bail!(
@@ -99,6 +113,7 @@ impl ArticleGraph {
             built: BTreeMap::new(),
             visiting: Vec::new(),
             canonical: canonical.clone(),
+            lang_slug: lang_slug.to_owned(),
             recovery: None,
         })
     }
@@ -223,7 +238,11 @@ impl ArticleGraph {
                 reference.article, reference.range
             )
         })?;
-        let url = format!("/posts/{}/", reference.article);
+        let url = if self.lang_slug.is_empty() {
+            format!("/posts/{}/", reference.article)
+        } else {
+            format!("/{}/posts/{}/", self.lang_slug, reference.article)
+        };
         let excerpt =
             target
                 .body

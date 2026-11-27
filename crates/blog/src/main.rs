@@ -46,6 +46,8 @@ enum Command {
         article: String,
         start: usize,
         end: usize,
+        #[arg(long)]
+        lang: Option<String>,
     },
 }
 
@@ -121,6 +123,7 @@ async fn run() -> Result<()> {
             article,
             start,
             end,
+            lang,
         } => {
             let mut result = build::build(
                 &root,
@@ -130,15 +133,17 @@ async fn run() -> Result<()> {
                 },
             )?;
             let revision = result
-                .posts
+                .posts_for(lang.as_deref())
+                .context("Language not found")?
                 .get(&article)
                 .context("Article not found")?
                 .body
                 .revision()
                 .to_owned();
-            let include = build::register(
+            let include = build::register_in_language(
                 &root,
                 &mut result,
+                lang.as_deref(),
                 &article,
                 &revision,
                 blog_ranges::TextRange::new(start..end),

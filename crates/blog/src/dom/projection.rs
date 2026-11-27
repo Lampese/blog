@@ -33,10 +33,17 @@ impl ProjectedDocument {
     pub(crate) fn prepare(
         &self,
         locale: &Locale,
-        playground: &str,
+        playground_path: &str,
+        playground_version: &str,
         prefix: &str,
     ) -> Result<publication::PreparedDocument> {
-        publication::prepare(body(&self.html), locale, playground, prefix)
+        publication::prepare(
+            body(&self.html),
+            locale,
+            playground_path,
+            playground_version,
+            prefix,
+        )
     }
 
     pub fn excerpt(

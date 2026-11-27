@@ -1390,3 +1390,340 @@ fn preview_exits_on_ctrl_c_with_an_open_live_reload_connection() -> Result<()> {
     }
     Ok(())
 }
+
+fn multilingual_site() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("typst")).unwrap();
+    fs::create_dir_all(dir.path().join("content/posts/zh")).unwrap();
+    fs::create_dir_all(dir.path().join("content/posts/en")).unwrap();
+    fs::create_dir_all(dir.path().join("profile")).unwrap();
+    fs::create_dir_all(dir.path().join("static/marks")).unwrap();
+    fs::write(
+        dir.path().join("typst/blog.typ"),
+        include_str!("../../../typst/blog.typ"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("site.toml"),
+        include_str!("fixtures/site-i18n.toml"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("static/marks/organization.svg"),
+        include_str!("fixtures/organization.svg"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("profile/intro.typ"),
+        fixtures::text("about_intro"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("profile/about.zh.typ"),
+        include_str!("fixtures/about.typ"),
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("profile/about.en.typ"),
+        "#import \"/typst/blog.typ\": *\n#site-page(title: \"About This Site\", summary: \"An English profile.\")\n\nHello from the English about page.\n",
+    )
+    .unwrap();
+    dir
+}
+
+fn post_in_lang(root: &Path, lang: &str, id: &str, body: &str) {
+    fs::write(
+        root.join(format!("content/posts/{lang}/{id}.typ")),
+        format!(include_str!("fixtures/post.typ"), id = id, body = body),
+    )
+    .unwrap();
+}
+
+#[test]
+fn multilingual_site_builds_localized_routes_router_switcher_and_transclusions() -> Result<()> {
+    let dir = multilingual_site();
+    let root = dir.path();
+    post_in_lang(
+        root,
+        "zh",
+        "a",
+        &format!(
+            "{}\n\n#playground(\"console.log(1);\")",
+            fixtures::text("shared_article")
+        ),
+    );
+    post_in_lang(
+        root,
+        "en",
+        "a",
+        "Lead. Shared *English highlight*. Tail.\n\n#playground(\"console.log(2);\")",
+    );
+    post_in_lang(root, "zh", "b", fixtures::text("second_article"));
+    post_in_lang(root, "en", "b", "Second English article.");
+
+    let mut first = build::build(root, BuildOptions::default())?;
+    assert_eq!(first.posts.len(), 2);
+    assert_eq!(first.posts_for(Some("en")).unwrap().len(), 2);
+
+    // Register independent references in zh and en for article "a".
+    let zh_a = &first.posts["a"];
+    let (zh_start, zh_end) = offsets(zh_a.body.text(), fixtures::text("shared_selection"));
+    let zh_rev = zh_a.body.revision().to_owned();
+    let zh_ref = build::register_in_language(
+        root,
+        &mut first,
+        Some("zh"),
+        "a",
+        &zh_rev,
+        TextRange::new(zh_start..zh_end),
+    )?;
+
+    let en_a = &first.posts_for(Some("en")).unwrap()["a"];
+    let (en_start, en_end) = offsets(en_a.body.text(), "English highlight");
+    let en_rev = en_a.body.revision().to_owned();
+    let en_ref = build::register_in_language(
+        root,
+        &mut first,
+        Some("en"),
+        "a",
+        &en_rev,
+        TextRange::new(en_start..en_end),
+    )?;
+
+    post_in_lang(root, "zh", "b", &zh_ref.code());
+    post_in_lang(root, "en", "b", &en_ref.code());
+    build::build(root, BuildOptions::default())?;
+
+    // Root index.html is a locale-detecting language router.
+    let router_html = fs::read_to_string(root.join("_site/index.html"))?;
+    assert!(router_html.contains("localStorage.getItem('blog-language')"));
+    assert!(router_html.contains("navigator.languages"));
+    assert!(router_html.contains("/blog/zh/"));
+    assert!(router_html.contains("/blog/en/"));
+    let router = kuchikiki::parse_html().one(router_html);
+    assert!(
+        router
+            .select_first(
+                "link[rel=alternate][hreflang=zh-CN][href='https://example.com/blog/zh/']"
+            )
+            .is_ok()
+    );
+    assert!(
+        router
+            .select_first("link[rel=alternate][hreflang=en][href='https://example.com/blog/en/']")
+            .is_ok()
+    );
+    assert!(
+        router
+            .select_first(
+                "link[rel=alternate][hreflang=x-default][href='https://example.com/blog/']"
+            )
+            .is_ok()
+    );
+
+    // Check localized post pages, transclusion links, language switcher, and localized playgrounds.
+    let zh_b = kuchikiki::parse_html().one(fs::read_to_string(
+        root.join("_site/zh/posts/b/index.html"),
+    )?);
+    assert_eq!(
+        zh_b.select_first("html")
+            .unwrap()
+            .attributes
+            .borrow()
+            .get("lang"),
+        Some("zh-CN")
+    );
+    assert!(
+        zh_b.select_first(".lang-switch a[href='/blog/en/posts/b/'][data-lang-switch='en']")
+            .is_ok()
+    );
+    assert_eq!(
+        zh_b.select_first(".lang-switch .lang-current[aria-current=true]")
+            .unwrap()
+            .text_contents(),
+        fixtures::text("zh_label")
+    );
+    assert!(
+        zh_b.select_first("a[data-blog-reference]")
+            .unwrap()
+            .attributes
+            .borrow()
+            .get("href")
+            .is_some_and(|href| href.starts_with("/blog/zh/posts/a/?range="))
+    );
+
+    let en_b = kuchikiki::parse_html().one(fs::read_to_string(
+        root.join("_site/en/posts/b/index.html"),
+    )?);
+    assert_eq!(
+        en_b.select_first("html")
+            .unwrap()
+            .attributes
+            .borrow()
+            .get("lang"),
+        Some("en")
+    );
+    assert!(
+        en_b.select_first(".lang-switch a[href='/blog/zh/posts/b/'][data-lang-switch='zh-CN']")
+            .is_ok()
+    );
+    assert!(
+        en_b.select_first(".transclusion")
+            .unwrap()
+            .text_contents()
+            .contains("English highlight")
+    );
+    assert!(
+        en_b.select_first("a[data-blog-reference]")
+            .unwrap()
+            .attributes
+            .borrow()
+            .get("href")
+            .is_some_and(|href| href.starts_with("/blog/en/posts/a/?range="))
+    );
+    assert_eq!(
+        en_b.select_first("script[src^='/blog/assets/references.js']")
+            .unwrap()
+            .attributes
+            .borrow()
+            .get("data-prefix"),
+        Some("/blog/en")
+    );
+
+    // Localized playgrounds per language.
+    let en_a_page = kuchikiki::parse_html().one(fs::read_to_string(
+        root.join("_site/en/posts/a/index.html"),
+    )?);
+    assert!(
+        en_a_page
+            .select_first("iframe.playground[src^='/blog/assets/playground.en.html?v=']")
+            .is_ok()
+    );
+    let en_playground = kuchikiki::parse_html().one(fs::read_to_string(
+        root.join("_site/assets/playground.en.html"),
+    )?);
+    assert_eq!(
+        en_playground.select_first("#run").unwrap().text_contents(),
+        "Run"
+    );
+    let zh_playground = kuchikiki::parse_html().one(fs::read_to_string(
+        root.join("_site/assets/playground.zh.html"),
+    )?);
+    assert_eq!(
+        zh_playground
+            .select_first("html")
+            .unwrap()
+            .attributes
+            .borrow()
+            .get("lang"),
+        Some("zh-CN")
+    );
+
+    // Localized about pages and language switcher between them.
+    let en_about =
+        kuchikiki::parse_html().one(fs::read_to_string(root.join("_site/en/about/index.html"))?);
+    assert_eq!(
+        en_about.select_first("h1").unwrap().text_contents(),
+        "About This Site"
+    );
+    assert!(
+        en_about
+            .select_first(".lang-switch a[href='/blog/zh/about/']")
+            .is_ok()
+    );
+
+    // Per-language search indexes and RSS feeds, plus combined xhtml sitemap.
+    let en_search: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("_site/en/search.json"))?)?;
+    assert_eq!(en_search.as_array().unwrap().len(), 2);
+    assert!(
+        en_search[0]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("/blog/en/posts/")
+    );
+    let en_feed =
+        html_escape::decode_html_entities(&fs::read_to_string(root.join("_site/en/feed.xml"))?)
+            .into_owned();
+    assert!(en_feed.contains("<language>en</language>"));
+    assert!(en_feed.contains("https://example.com/blog/en/posts/a/"));
+    let sitemap =
+        html_escape::decode_html_entities(&fs::read_to_string(root.join("_site/sitemap.xml"))?)
+            .into_owned();
+    assert!(sitemap.contains("xmlns:xhtml=\"http://www.w3.org/1999/xhtml\""));
+    assert!(sitemap.contains("hreflang=\"zh-CN\""));
+    assert!(sitemap.contains("hreflang=\"en\""));
+    assert!(sitemap.contains("https://example.com/blog/en/about/"));
+    Ok(())
+}
+
+#[test]
+fn multilingual_site_enforces_complete_translations_directory_layout_and_cli_scaffolding()
+-> Result<()> {
+    use std::process::Command;
+    let dir = multilingual_site();
+    let root = dir.path();
+    post_in_lang(root, "zh", "only-zh", fixtures::text("body"));
+    let error = build::build(root, BuildOptions::default()).err().unwrap();
+    assert!(
+        format!("{error:#}").contains("Incomplete article translations"),
+        "{error:#}"
+    );
+
+    post_in_lang(root, "en", "only-zh", "Translated body.");
+    build::build(root, BuildOptions::default())?;
+
+    // Stray .typ file directly in content/posts is rejected in multilingual mode.
+    fs::write(
+        root.join("content/posts/stray.typ"),
+        format!(
+            include_str!("fixtures/post.typ"),
+            id = "stray",
+            body = "Stray"
+        ),
+    )?;
+    let error = build::build(root, BuildOptions::default()).err().unwrap();
+    assert!(
+        format!("{error:#}").contains("configured language directory"),
+        "{error:#}"
+    );
+    fs::remove_file(root.join("content/posts/stray.typ"))?;
+
+    // `blog new` creates drafts for every configured language.
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_blog"))
+            .arg("--root")
+            .arg(root)
+            .args(["new", "bilingual-note", "--title", "Draft Note"])
+            .status()?
+            .success()
+    );
+    assert!(root.join("content/posts/zh/bilingual-note.typ").is_file());
+    assert!(root.join("content/posts/en/bilingual-note.typ").is_file());
+    let built = build::build(
+        root,
+        BuildOptions {
+            drafts: true,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(built.posts.len(), 2);
+    assert_eq!(built.posts_for(Some("en")).unwrap().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn multilingual_configuration_rejects_invalid_and_reserved_languages() -> Result<()> {
+    let dir = site();
+    let root = dir.path();
+    for bad in [
+        "language = \"fr\"\n[[languages]]\ncode = \"en\"\n",
+        "language = \"en\"\n[[languages]]\ncode = \"en\"\n[[languages]]\ncode = \"en\"\n",
+        "language = \"en\"\n[[languages]]\ncode = \"en\"\nslug = \"assets\"\n",
+        "language = \"en\"\n[[languages]]\ncode = \"en\"\nslug = \"same\"\n[[languages]]\ncode = \"zh-CN\"\nslug = \"same\"\n",
+    ] {
+        fs::write(root.join("site.toml"), bad)?;
+        assert!(blog::config::SiteConfig::load(root).is_err(), "{bad}");
+    }
+    Ok(())
+}

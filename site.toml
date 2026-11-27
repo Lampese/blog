@@ -4,5 +4,20 @@ description = "技术、数学与日常思考。"
 base_url = "https://example.com"
 language = "zh-CN"
 content = "content/posts"
-about = "content/about.typ"
 output = "_site"
+
+[[languages]]
+code = "zh-CN"
+slug = "zh"
+label = "中文"
+author = "东灯"
+description = "技术、数学与日常思考。"
+about = "content/about.zh.typ"
+
+[[languages]]
+code = "en"
+slug = "en"
+label = "English"
+author = "Lampese"
+description = "Notes on technology, mathematics, and everyday ideas."
+about = "content/about.en.typ"

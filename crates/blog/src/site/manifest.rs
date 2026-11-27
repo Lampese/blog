@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 #[derive(Serialize)]
 struct ArticleManifest<'a> {
     article: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    language: &'a str,
     revision: &'a str,
     snapshot: String,
     seed: String,
@@ -16,13 +18,26 @@ struct ArticleManifest<'a> {
     references: BTreeMap<String, [usize; 2]>,
 }
 
-pub(super) fn write(output: &Publication, config: &SiteConfig, post: &BuiltPost) -> Result<String> {
+pub(super) fn write(
+    output: &Publication,
+    config: &SiteConfig,
+    lang_slug: &str,
+    post: &BuiltPost,
+) -> Result<String> {
     let snapshot = post.state.state_snapshot()?;
-    let snapshot_name = format!(
-        "assets/state/{}.{}.bin",
-        post.meta.id,
-        &digest(&snapshot)[..16]
-    );
+    let snapshot_name = if lang_slug.is_empty() {
+        format!(
+            "assets/state/{}.{}.bin",
+            post.meta.id,
+            &digest(&snapshot)[..16]
+        )
+    } else {
+        format!(
+            "assets/state/{lang_slug}.{}.{}.bin",
+            post.meta.id,
+            &digest(&snapshot)[..16]
+        )
+    };
     output.write(&snapshot_name, &snapshot)?;
     let mut references = BTreeMap::new();
     for registered in post.state.references() {
@@ -34,6 +49,7 @@ pub(super) fn write(output: &Publication, config: &SiteConfig, post: &BuiltPost)
     }
     let manifest = ArticleManifest {
         article: &post.meta.id,
+        language: lang_slug,
         revision: post.body.revision(),
         snapshot: format!("{}/{}", config.prefix, snapshot_name),
         seed: STANDARD.encode(&snapshot),

@@ -59,14 +59,16 @@ impl Preview {
 
     pub async fn capture(
         &self,
+        language: Option<String>,
         article: String,
         revision: String,
         range: TextRange<Utf16>,
     ) -> Result<Include> {
         self.run(move |runtime| {
-            let include = build::register(
+            let include = build::register_in_language(
                 &runtime.root,
                 &mut runtime.result,
+                language.as_deref(),
                 &article,
                 &revision,
                 range,

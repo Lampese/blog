@@ -1,0 +1,23 @@
+title = "Notes"
+author = "Author"
+description = "Notes on technology and math."
+base_url = "https://example.com/blog"
+language = "zh-CN"
+content = "content/posts"
+output = "_site"
+
+[[languages]]
+code = "zh-CN"
+slug = "zh"
+label = "中文"
+author = "作者"
+description = "技术与数学笔记。"
+about = "profile/about.zh.typ"
+
+[[languages]]
+code = "en"
+slug = "en"
+label = "English"
+author = "Author"
+description = "Notes on technology and math."
+about = "profile/about.en.typ"

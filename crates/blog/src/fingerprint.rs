@@ -19,7 +19,12 @@ pub(crate) fn source_tree(root: &Path, config: &SiteConfig) -> Result<String> {
     ]
     .into_iter()
     .chain(config.about.as_ref().map(|path| root.join(path)))
-    {
+    .chain(
+        config
+            .languages
+            .iter()
+            .filter_map(|lang| lang.about.as_ref().map(|path| root.join(path))),
+    ) {
         if !path.exists() {
             continue;
         }

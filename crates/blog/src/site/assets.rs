@@ -7,26 +7,30 @@ use crate::{
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
-use std::{borrow::Cow, collections::BTreeSet, path::Path};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 include!("../../resources/font-subsets.rs");
 
 struct Asset {
-    path: &'static str,
+    path: Cow<'static, str>,
     bytes: Cow<'static, [u8]>,
 }
 
 impl Asset {
     fn load(root: &Path, path: &'static str, fallback: &'static [u8]) -> Result<Self> {
         Ok(Self {
-            path,
+            path: Cow::Borrowed(path),
             bytes: read_override(root, path, fallback)?.into(),
         })
     }
 
-    fn generated(path: &'static str, text: String) -> Self {
+    fn generated(path: impl Into<Cow<'static, str>>, text: String) -> Self {
         Self {
-            path,
+            path: path.into(),
             bytes: text.into_bytes().into(),
         }
     }
@@ -46,19 +50,19 @@ pub(super) struct AssetVersions {
     math_js: String,
     math_converter: String,
     fonts_css: String,
-    pub playground: String,
 }
 
 pub(super) struct Assets {
     files: Vec<Asset>,
     pub versions: AssetVersions,
+    playgrounds: BTreeMap<String, (String, String)>,
 }
 
 impl Assets {
     pub fn load<'a>(
         root: &Path,
         styles: impl Iterator<Item = &'a str>,
-        locale: &Locale,
+        locales: &[(&str, &Locale)],
     ) -> Result<Self> {
         let i18n_js = Asset::load(
             root,
@@ -113,39 +117,54 @@ impl Assets {
             "assets/playground.html",
             include_str!("../../../../assets/playground.html"),
         )?;
-        let mut values = vec![
-            ("__PLAYGROUND_VERSION__".to_owned(), playground_js.version()),
-            ("__I18N_VERSION__".to_owned(), i18n_js.version()),
-            ("__LANGUAGE__".to_owned(), locale.language().to_owned()),
-            ("__LOCALE_JSON__".to_owned(), locale.script_data()?),
-            (
-                "__MONO_FONT_DATA__".to_owned(),
-                STANDARD.encode(include_bytes!("../../../../assets/fonts/mono.woff2")),
-            ),
-        ];
-        for key in [
-            "playground_title",
-            "run",
-            "stop",
-            "editor_loading",
-            "output",
-        ] {
-            values.push((
-                format!("__{}__", key.to_ascii_uppercase()),
-                html_escape::encode_double_quoted_attribute(&locale.text(key)?).into_owned(),
-            ));
+        let mono_font_data = STANDARD.encode(include_bytes!("../../../../assets/fonts/mono.woff2"));
+        let playground_js_version = playground_js.version();
+        let i18n_js_version = i18n_js.version();
+
+        let mut playgrounds = BTreeMap::new();
+        let mut playground_files = Vec::with_capacity(locales.len());
+        for &(slug, locale) in locales {
+            let mut values = vec![
+                (
+                    "__PLAYGROUND_VERSION__".to_owned(),
+                    playground_js_version.clone(),
+                ),
+                ("__I18N_VERSION__".to_owned(), i18n_js_version.clone()),
+                ("__LANGUAGE__".to_owned(), locale.language().to_owned()),
+                ("__LOCALE_JSON__".to_owned(), locale.script_data()?),
+                ("__MONO_FONT_DATA__".to_owned(), mono_font_data.clone()),
+            ];
+            for key in [
+                "playground_title",
+                "run",
+                "stop",
+                "editor_loading",
+                "output",
+            ] {
+                values.push((
+                    format!("__{}__", key.to_ascii_uppercase()),
+                    html_escape::encode_double_quoted_attribute(&locale.text(key)?).into_owned(),
+                ));
+            }
+            let path = if slug.is_empty() {
+                "assets/playground.html".to_owned()
+            } else {
+                format!("assets/playground.{slug}.html")
+            };
+            let asset = Asset::generated(path.clone(), substitute(&template, &values));
+            playgrounds.insert(slug.to_owned(), (path, asset.version()));
+            playground_files.push(asset);
         }
-        let playground = Asset::generated("assets/playground.html", substitute(&template, &values));
+
         let versions = AssetVersions {
             site_css: site_css.version(),
             site_js: site_js.version(),
             references_js: references_js.version(),
             typst_css: typst_css.version(),
-            i18n_js: i18n_js.version(),
+            i18n_js: i18n_js_version,
             math_js: math_js.version(),
             math_converter: math_converter.version(),
             fonts_css: fonts_css.version(),
-            playground: playground.version(),
         };
         let mut files = vec![
             site_css,
@@ -153,28 +172,37 @@ impl Assets {
             references_js,
             typst_css,
             playground_js,
-            playground,
             i18n_js,
             math_js,
             math_converter,
             fonts_css,
         ];
+        files.extend(playground_files);
         files.extend(
             BUNDLED
                 .iter()
                 .chain(FONT_SUBSETS)
                 .map(|&(path, bytes)| Asset {
-                    path,
+                    path: Cow::Borrowed(path),
                     bytes: Cow::Borrowed(bytes),
                 }),
         );
-        Ok(Self { files, versions })
+        Ok(Self {
+            files,
+            versions,
+            playgrounds,
+        })
+    }
+
+    pub fn playground(&self, slug: &str) -> (&str, &str) {
+        let (path, version) = &self.playgrounds[slug];
+        (path.as_str(), version.as_str())
     }
 
     pub fn write(&self, output: &Publication) -> Result<()> {
         self.files
             .iter()
-            .try_for_each(|asset| output.write(asset.path, &asset.bytes))
+            .try_for_each(|asset| output.write(asset.path.as_ref(), &asset.bytes))
     }
 }
 

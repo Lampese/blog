@@ -14,10 +14,11 @@ pub(crate) struct PreparedDocument {
 pub(super) fn prepare(
     root: NodeRef,
     locale: &Locale,
-    playground: &str,
+    playground_path: &str,
+    playground_version: &str,
     prefix: &str,
 ) -> Result<PreparedDocument> {
-    version_playgrounds(&root, playground);
+    version_playgrounds(&root, playground_path, playground_version);
     localize(&root, locale)?;
     prefix_urls(&root, prefix);
     let sections = outline(&root);
@@ -31,13 +32,15 @@ impl Document<Expanded> {
     pub(crate) fn prepare(
         &self,
         locale: &Locale,
-        playground: &str,
+        playground_path: &str,
+        playground_version: &str,
         prefix: &str,
     ) -> Result<PreparedDocument> {
         prepare(
             super::tree::deep_clone(&self.root),
             locale,
-            playground,
+            playground_path,
+            playground_version,
             prefix,
         )
     }
@@ -61,14 +64,14 @@ fn prefix_urls(root: &NodeRef, prefix: &str) {
         }
     }
 }
-fn version_playgrounds(root: &NodeRef, version: &str) {
+fn version_playgrounds(root: &NodeRef, path: &str, version: &str) {
     for node in root.select("iframe.playground").unwrap() {
         let mut attrs = node.attributes.borrow_mut();
         if !attrs.contains("loading") {
             attrs.insert("loading", "lazy".to_owned());
         }
         if attrs.get("src") == Some("/assets/playground.html") {
-            attrs.insert("src", format!("/assets/playground.html?v={version}"));
+            attrs.insert("src", format!("/{path}?v={version}"));
         }
     }
 }

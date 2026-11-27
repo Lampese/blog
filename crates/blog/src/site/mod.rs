@@ -5,7 +5,7 @@ mod manifest;
 mod pages;
 
 use crate::{
-    config::SiteConfig,
+    config::{ResolvedLanguage, SiteConfig},
     content::{BuiltPost, Page, PostMeta},
     dom::Expanded,
     fingerprint::digest,
@@ -16,6 +16,13 @@ use anyhow::Result;
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 
+pub(crate) struct PublishedLanguage<'a> {
+    pub language: &'a ResolvedLanguage,
+    pub posts: &'a BTreeMap<String, BuiltPost>,
+    pub about: Option<&'a Page<Expanded>>,
+    pub text: &'a Locale,
+}
+
 #[derive(Serialize)]
 struct PostView<'a> {
     #[serde(flatten)]
@@ -25,19 +32,26 @@ struct PostView<'a> {
     minutes: usize,
     tag_links: Vec<(String, String)>,
 }
-pub(super) fn post_url(config: &SiteConfig, id: &str) -> String {
-    format!("{}/posts/{id}/", config.prefix)
+
+pub(super) fn post_url(config: &SiteConfig, lang_slug: &str, id: &str) -> String {
+    format!("{}/posts/{id}/", config.url_prefix(lang_slug))
 }
-fn tag_url(config: &SiteConfig, tag: &str) -> String {
-    format!("{}/tags/{}/", config.prefix, &digest(tag)[..12])
+
+fn tag_url(config: &SiteConfig, lang_slug: &str, tag: &str) -> String {
+    format!(
+        "{}/tags/{}/",
+        config.url_prefix(lang_slug),
+        &digest(tag)[..12]
+    )
 }
-fn view<'a>(config: &SiteConfig, post: &'a BuiltPost) -> PostView<'a> {
+
+fn view<'a>(config: &SiteConfig, lang_slug: &str, post: &'a BuiltPost) -> PostView<'a> {
     PostView {
         meta: &post.meta,
-        url: post_url(config, &post.meta.id),
+        url: post_url(config, lang_slug, &post.meta.id),
         canonical: format!(
             "{}/posts/{}/",
-            config.base_url.trim_end_matches('/'),
+            config.canonical_base(lang_slug),
             post.meta.id
         ),
         minutes: post.body.text().chars().count().div_ceil(450).max(1),
@@ -45,26 +59,29 @@ fn view<'a>(config: &SiteConfig, post: &'a BuiltPost) -> PostView<'a> {
             .meta
             .tags
             .iter()
-            .map(|tag| (tag.clone(), tag_url(config, tag)))
+            .map(|tag| (tag.clone(), tag_url(config, lang_slug, tag)))
             .collect(),
     }
 }
 
+pub(super) fn output_path(lang_slug: &str, relative: &str) -> String {
+    if lang_slug.is_empty() {
+        relative.to_owned()
+    } else {
+        format!("{lang_slug}/{relative}")
+    }
+}
+
 struct Catalog<'a> {
-    config: &'a SiteConfig,
+    language: &'a ResolvedLanguage,
     about: Option<&'a Page<Expanded>>,
     ordered: Vec<&'a BuiltPost>,
     text: &'a Locale,
 }
 
 impl<'a> Catalog<'a> {
-    fn new(
-        config: &'a SiteConfig,
-        posts: &'a BTreeMap<String, BuiltPost>,
-        about: Option<&'a Page<Expanded>>,
-        text: &'a Locale,
-    ) -> Self {
-        let mut ordered: Vec<_> = posts.values().collect();
+    fn new(published: &PublishedLanguage<'a>) -> Self {
+        let mut ordered: Vec<_> = published.posts.values().collect();
         ordered.sort_by(|a, b| {
             b.meta
                 .date
@@ -72,10 +89,10 @@ impl<'a> Catalog<'a> {
                 .then(a.meta.id.cmp(&b.meta.id))
         });
         Self {
-            config,
-            about,
+            language: published.language,
+            about: published.about,
             ordered,
-            text,
+            text: published.text,
         }
     }
 }
@@ -83,21 +100,26 @@ impl<'a> Catalog<'a> {
 pub(crate) fn publish(
     root: &Path,
     config: &SiteConfig,
-    posts: &BTreeMap<String, BuiltPost>,
-    about: Option<&Page<Expanded>>,
-    text: &Locale,
+    languages: &[PublishedLanguage<'_>],
     preview: bool,
 ) -> Result<()> {
     let output = Publication::new(root, &config.output)?;
-    let catalog = Catalog::new(config, posts, about, text);
-    let styles = posts
-        .values()
-        .map(|post| post.body.styles())
-        .chain(about.map(|page| page.body.styles()));
-    let assets = assets::Assets::load(root, styles, text)?;
-    pages::write(root, &output, &catalog, &assets, preview)?;
+    let catalogs: Vec<_> = languages.iter().map(Catalog::new).collect();
+    let styles = languages.iter().flat_map(|language| {
+        language
+            .posts
+            .values()
+            .map(|post| post.body.styles())
+            .chain(language.about.map(|page| page.body.styles()))
+    });
+    let locale_entries: Vec<_> = languages
+        .iter()
+        .map(|language| (language.language.slug.as_str(), language.text))
+        .collect();
+    let assets = assets::Assets::load(root, styles, &locale_entries)?;
+    pages::write(root, &output, config, &catalogs, &assets, preview)?;
     assets.write(&output)?;
-    indexes::write(&output, &catalog)?;
+    indexes::write(&output, config, &catalogs)?;
     output.copy_static(&root.join("static"))?;
     output.commit()
 }
